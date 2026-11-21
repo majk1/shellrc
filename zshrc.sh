@@ -224,3 +224,37 @@ _dhost() {
 
 compdef _dhost dhost
 
+## custom completion cache helpers
+
+_custom_comp_ttl=$(( 24 * 60 * 60 ))
+_custom_comp_cache_dir="${HOME}/.cache/custom-completions"
+mkdir -p "$_custom_comp_cache_dir"
+
+if [[ "$OSTYPE" =~ "darwin" ]]; then
+	_custom_comp_files_stat_param="-f %m"
+else
+	_custom_comp_files_stat_param="--format %Y"
+fi
+
+_custom_comp_generate_older_than_epoch=$(( $(date +%s) - $_custom_comp_ttl ))
+
+_custom_comp_is_stale() {
+	local file=$1
+	[[ -s $file ]] || return 0
+	local file_mtime=$(stat $_custom_comp_files_stat_param $file)
+	(( $file_mtime < $_custom_comp_generate_older_than_epoch ))
+}
+
+typeset -A custom_completions
+#custom_completions+=(
+#	item	"item completion zsh command to execute"
+#)
+
+load_custom_completions() {
+  local name file
+  for name in ${(k)custom_completions}; do
+    file="$_custom_comp_cache_dir/$name.zsh"
+    _custom_comp_is_stale "$file" && eval "${custom_completions[$name]}" > $file
+    [[ -s $file ]] && source "$file"
+  done
+}
