@@ -241,7 +241,7 @@ _custom_comp_generate_older_than_epoch=$(( $(date +%s) - $_custom_comp_ttl ))
 _custom_comp_is_stale() {
 	local file=$1
 	[[ -s $file ]] || return 0
-	local file_mtime=$(stat $_custom_comp_files_stat_param $file)
+	local file_mtime=$(stat ${=_custom_comp_files_stat_param} $file)
 	(( $file_mtime < $_custom_comp_generate_older_than_epoch ))
 }
 
