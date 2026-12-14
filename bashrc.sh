@@ -15,7 +15,7 @@ shopt -s checkwinsize
 [[ -f ~/.fzf.bash ]] && . ~/.fzf.bash
 
 # Cygwin specific
-if ! echo "$(uname)" | grep -q -i 'cygwin'; then
+if [[ "$OSTYPE" != cygwin* ]]; then
     for compfile in ${SCRIPT_BASE_DIR}/bash-completion/*.sh; do
         . ${compfile}
     done

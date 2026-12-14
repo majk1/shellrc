@@ -5,7 +5,7 @@ alias fixcrlf='sed -i "" "s/
 $//"'
 alias netinfo="${SCRIPT_BASE_DIR}/utils/netinfo.py"
 
-MAIN_GROUP=$(groups $USER | sed "s/\([^ ]\{1,\}\).*/\1/")
+MAIN_GROUP=$(id -gn "$USER")
 export MAIN_GROUP
 
 # airport alias

@@ -23,7 +23,7 @@ docker-remove-abandoned-images() {
 	docker rmi $(docker images | grep '^<none>' | awk '{print $3}')
 }
 
-if [ "$(uname)" = "Darwin" ]; then
+if [[ "$OSTYPE" == darwin* ]]; then
 	docker-storage-usage() {
 		find ~/Library/Containers/com.docker.docker/Data -type f -iname '*.qcow2' -exec du -sh {} \;
 		find ~/Library/Containers/com.docker.docker/Data -type f -iname 'Docker.raw' -exec du -sh {} \;

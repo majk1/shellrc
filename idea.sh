@@ -5,7 +5,8 @@ if [[ -z "$SHOW_IDEA_PROJECT_PROMPT" ]]; then
     export SHOW_IDEA_PROJECT_PROMPT=1
 fi
 
-ps aux | grep $PPID | grep -q 'IntelliJ IDEA'
+# the JetBrains IDE terminals set TERMINAL_EMULATOR (much faster than searching the output of ps)
+[[ "$TERMINAL_EMULATOR" == "JetBrains-JediTerm" ]]
 export TERMINAL_IN_IDEA=$?
 
 getAbsolutePath () {
@@ -21,27 +22,40 @@ getAbsolutePath () {
     return 0
 }
 
-# TODO: fix this
+# prints "{project name} " for the nearest directory upwards that has .idea/.name or an *.iml file
+# runs on every prompt, so it walks up the directories in a loop, without subshells
 getProjectNameInDir () {
     [[ ${SHOW_IDEA_PROJECT_PROMPT} -eq 0 ]] && return 1
-    DIR="$(getAbsolutePath "$1")"
-    if [[ -d "${DIR}/.idea" && -f "${DIR}/.idea/.name" ]]; then
-        echo -n "{$(cat "${DIR}/.idea/.name")} "
-        return 0
-    elif [[ -e *.iml ]]; then
-        echo -n "{$(echo *.iml | head -n 1 | sed 's/.iml$//')} "
+    # an unmatched *.iml has to stay a literal word in zsh too, not an error
+    [[ -n "$ZSH_VERSION" ]] && setopt localoptions nonomatch
+    local dir iml name
+    if [[ -z "$1" ]]; then
+        dir="/"
+    elif [[ "$1" == "." ]]; then
+        dir="$PWD"
     else
-        if [[ "${DIR}" != "/" ]]; then
-            getProjectNameInDir "${DIR%/*}"
-            return $?
-        else
-            return 1
-        fi
+        dir="$(getAbsolutePath "$1")"
     fi
-    return 1
+    while true; do
+        if [[ -f "${dir}/.idea/.name" ]]; then
+            read -r name < "${dir}/.idea/.name"
+            echo -n "{${name}} "
+            return 0
+        fi
+        for iml in "${dir}"/*.iml; do
+            if [[ -f "$iml" ]]; then
+                name="${iml##*/}"
+                echo -n "{${name%.iml}} "
+                return 0
+            fi
+            break
+        done
+        [[ -z "$dir" || "$dir" == "/" ]] && return 1
+        dir="${dir%/*}"
+    done
 }
 
-if [[ "$(uname)" = "Darwin" ]]; then		
+if [[ "$OSTYPE" == darwin* ]]; then
     idea_open() {
         open -b com.jetbrains.intellij "$@"		
     }	

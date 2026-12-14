@@ -1,8 +1,14 @@
 # zsh
 
-# import profile.d
+# import profile.d, except the scripts that are slow and useless in a terminal:
+#  - im-config_wayland.sh: its real work is commented out, it only parses its config with ~30 grep/head
+#    forks and logs 3 lines to the journal on every shell start (100-150 ms)
+#  - debuginfod.sh: only sets DEBUGINFOD_URLS for gdb, with ~8 forks (~20 ms)
 if [[ -d /etc/profile.d ]]; then
-	for i in /etc/profile.d/*.sh; do
+	for i in /etc/profile.d/*.sh(N); do
+		case ${i:t} in
+			im-config_wayland.sh|debuginfod.sh) continue ;;
+		esac
 		if [[ -r ${i} ]]; then
 			. ${i}
 		fi
@@ -12,8 +18,9 @@ fi
 
 typeset -U fpath
 
-if type brew &>/dev/null; then
-  fpath=("$(brew --prefix)/share/zsh/site-functions" ${fpath})
+if (( $+commands[brew] )); then
+	# brew's prefix is the directory above its bin/ (what `brew --prefix` prints), found without running brew
+	fpath=("${HOMEBREW_PREFIX:-${commands[brew]:h:h}}/share/zsh/site-functions" ${fpath})
 fi
 
 if [[ -d /usr/local/share/zsh-completions ]]; then
@@ -33,9 +40,37 @@ zstyle ':completion:*' max-errors 2
 zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'
 zstyle :compinstall filename "${HOME}/.zshrc"
 
-# -u skips compaudit; -C is deliberately not used, as it would also skip the
-# dump freshness check, so new completions in fpath would never be picked up
-autoload -Uz +X compinit && compinit -u
+# Ubuntu's /etc/zsh/zshrc runs its own compinit before this file, unless skip_global_compinit=1 is set
+# in ~/.zshenv. That run is wasted work, as the compinit below runs anyway with the final fpath, so warn
+# about it at login. The file is read only when compinit has already run ($(<file) does not fork).
+if (( ${+_comps} )) && [[ -z "$skip_global_compinit" && -o login && -r /etc/zsh/zshrc ]] \
+		&& [[ "$(</etc/zsh/zshrc)" == *skip_global_compinit* ]]; then
+	print -u2 -P "%F{yellow}shellrc:%f /etc/zsh/zshrc has already run compinit, which slows down every zsh start."
+	print -u2 -r -- "        To skip it: echo 'skip_global_compinit=1' >> ${ZDOTDIR:-$HOME}/.zshenv"
+fi
+
+# The completion dump is kept in its own file: if another compinit with a different fpath (like the one
+# above) shared ~/.zcompdump, each would find the other's dump outdated and rebuild it on every start.
+# While the dump is valid, compinit -C loads it without scanning fpath and without compaudit. Valid means
+# built from the same fpath, and no fpath directory changed since (adding or removing a completion file
+# changes its directory's mtime), so new completions are still picked up. Otherwise the dump is rebuilt
+# from scratch and compiled, which makes loading it faster.
+_shellrc_compdump="${HOME}/.cache/zsh/zcompdump-${ZSH_VERSION}"
+[[ -d ${_shellrc_compdump:h} ]] || mkdir -p "${_shellrc_compdump:h}"
+_shellrc_compdump_newer_dirs=( ${^fpath}(N-/e:'[[ $REPLY -nt $_shellrc_compdump ]]':) )
+autoload -Uz +X compinit
+if [[ -s $_shellrc_compdump && -r $_shellrc_compdump.fpath ]] \
+		&& [[ "$(<$_shellrc_compdump.fpath)" == "${(j.:.)fpath}" ]] \
+		&& (( ${#_shellrc_compdump_newer_dirs} == 0 )); then
+	compinit -C -d "$_shellrc_compdump"
+else
+	command rm -f "$_shellrc_compdump" "$_shellrc_compdump.zwc"
+	compinit -u -d "$_shellrc_compdump"
+	[[ -s $_shellrc_compdump ]] && zcompile "$_shellrc_compdump"
+	print -r -- "${(j.:.)fpath}" >| "$_shellrc_compdump.fpath"
+fi
+unset _shellrc_compdump_newer_dirs
+
 autoload -U promptinit && promptinit
 autoload -U colors && colors
 autoload -U +X bashcompinit && bashcompinit
@@ -150,7 +185,7 @@ typeset -A KK_MAP=(
     rscm	'rsync -avp --remove-source-files'
 )
 
-if [[ "$(uname)" = "Darwin" ]]; then
+if [[ "$OSTYPE" == darwin* ]]; then
     KK_MAP+=(
     bb		'brew update && brew upgrade --greedy --no-ask && brew cleanup'
     cdis	'caffeinate -dis'
@@ -158,7 +193,8 @@ if [[ "$(uname)" = "Darwin" ]]; then
     )
 fi
 
-if $(uname -v | grep -qiE 'ubuntu|debian|raspbian'); then
+# Debian, Ubuntu, Raspbian and other Debian based systems
+if [[ -r /etc/debian_version ]]; then
     KK_MAP+=(
     au		'sudo apt update && sudo apt full-upgrade -y && sudo apt clean'
     )
@@ -226,23 +262,16 @@ compdef _dhost dhost
 
 ## custom completion cache helpers
 
-_custom_comp_ttl=$(( 24 * 60 * 60 ))
+_custom_comp_ttl_minutes=$(( 24 * 60 ))
 _custom_comp_cache_dir="${HOME}/.cache/custom-completions"
-mkdir -p "$_custom_comp_cache_dir"
+[[ -d $_custom_comp_cache_dir ]] || mkdir -p "$_custom_comp_cache_dir"
 
-if [[ "$OSTYPE" =~ "darwin" ]]; then
-	_custom_comp_files_stat_param="-f %m"
-else
-	_custom_comp_files_stat_param="--format %Y"
-fi
-
-_custom_comp_generate_older_than_epoch=$(( $(date +%s) - $_custom_comp_ttl ))
-
+# stale: missing, empty or older than the TTL; the glob qualifiers check the size (L+0) and the age
+# in minutes (mm-) without forking stat and date
 _custom_comp_is_stale() {
-	local file=$1
-	[[ -s $file ]] || return 0
-	local file_mtime=$(stat ${=_custom_comp_files_stat_param} $file)
-	(( $file_mtime < $_custom_comp_generate_older_than_epoch ))
+	local -a fresh
+	fresh=( $1(N.L+0mm-$_custom_comp_ttl_minutes) )
+	(( ${#fresh} == 0 ))
 }
 
 typeset -A custom_completions

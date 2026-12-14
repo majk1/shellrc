@@ -6,12 +6,15 @@
 [ -z "$PS1" ] && return
 #[ -f ${HOME}/.profile ] && . ${HOME}/.profile
 
-# script base
+# script base (parameter expansion instead of forking dirname)
 if [ ! -z "${BASH_VERSION}" ]; then
-    SCRIPT_BASE_DIR="$(dirname "$BASH_SOURCE")"
+    case "$BASH_SOURCE" in
+        */*) SCRIPT_BASE_DIR="${BASH_SOURCE%/*}" ;;
+        *) SCRIPT_BASE_DIR=. ;;
+    esac
 fi
 if [ ! -z "${ZSH_VERSION}" ]; then
-    SCRIPT_BASE_DIR="$(dirname "${(%):-%N}")"
+    SCRIPT_BASE_DIR="${${(%):-%N}:h}"
 fi
 export SCRIPT_BASE_DIR
 
@@ -30,20 +33,12 @@ if [ ! -z "${ZSH_VERSION}" ]; then
     source ${SCRIPT_BASE_DIR}/zshrc.sh
 fi
 
-# OSX specific
-if [ "$(uname)" = "Darwin" ]; then
-    source ${SCRIPT_BASE_DIR}/darwin.sh
-fi
-
-# Linux specific
-if [ "$(uname)" = "Linux" ]; then
-    source ${SCRIPT_BASE_DIR}/linux.sh
-fi
-
-# Cygwin specific
-if echo "$(uname)" | grep -q -i 'cygwin'; then
-    source ${SCRIPT_BASE_DIR}/cygwin.sh
-fi
+# OS specific ($OSTYPE is set by both bash and zsh, so there is no need to fork uname)
+case "$OSTYPE" in
+    darwin*) source ${SCRIPT_BASE_DIR}/darwin.sh ;;
+    linux*) source ${SCRIPT_BASE_DIR}/linux.sh ;;
+    cygwin*) source ${SCRIPT_BASE_DIR}/cygwin.sh ;;
+esac
 
 # Universal utils
 . "${SCRIPT_BASE_DIR}/utils/mkvMergeSub.sh"
